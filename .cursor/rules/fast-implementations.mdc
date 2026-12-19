@@ -1,0 +1,105 @@
+---
+description: When code is compute-heavy, probe this machine, then choose numpy, numba, torch, or jax
+globs: "**/*.py"
+alwaysApply: true
+---
+
+# Fast implementations
+
+This is a note for when a task involves heavy computation (simulations, large arrays, training, long loops). It is not a reason to add libraries: if the project does not need them, plain Python or numpy is fine.
+
+This rule is copied onto every machine the project runs on. Probe the hardware in front of you before choosing a device, a batch size, or a GPU build. Specs from another computer do not apply.
+
+## Probe the machine first
+
+Before optimizing, record:
+
+- OS and whether the shell is native Windows, WSL, Linux, or macOS
+- CPU model, physical cores, logical cores
+- RAM
+- GPU: name, total VRAM, free VRAM, driver version, and the CUDA Version line from `nvidia-smi`
+- If `torch` or `jax` is already installed, the devices they actually see
+
+Useful commands:
+
+```text
+# OS, CPU, RAM — Windows
+Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors
+Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory
+
+# OS, CPU, RAM — Linux
+uname -a
+lscpu
+grep MemTotal /proc/meminfo
+
+# OS, CPU, RAM — macOS
+uname -a
+sysctl -n machdep.cpu.brand_string hw.ncpu hw.physicalcpu hw.memsize
+
+# NVIDIA GPU, when nvidia-smi is on PATH
+nvidia-smi
+nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version,compute_cap --format=csv
+```
+
+If `nvidia-smi` is missing, there is no usable NVIDIA GPU on this machine. On Apple Silicon, `torch` can use MPS. Otherwise stay on the CPU.
+
+Say what you found, then implement for that machine. After the project moves to another computer, probe again: VRAM, driver CUDA version, and whether JAX can see a GPU may all change.
+
+## Pick the tool
+
+Stay with a library the project already uses when it can do the job on this hardware. Add `torch` or `jax` only when the workload needs them.
+
+- **Vectorize first.** Replace Python loops over elements with whole-array numpy, torch, or jax operations, and batch many small problems into one call.
+- **Loops that cannot be vectorized** (sequential updates, branching per element): `numba` with `@njit`, on the CPU. Size thread counts from the logical cores measured above.
+- **Large array or tensor work** (wide matmuls, convolutions, networks, batched linear algebra): `torch` or `jax` on the GPU, when the probe found a usable GPU and the arrays fit in free VRAM.
+- **Small work stays on the CPU.** GPU launch and host-device copies dominate until the arrays are large. The crossover depends on this GPU and this CPU: if the choice is unclear, time a representative size on both.
+
+`torch` versus `jax`:
+
+- Neural nets, or a project that already uses `torch`: `torch`.
+- Numpy-like scientific code that wants `jit`, `vmap`, or `grad`: `jax` is a candidate.
+- Native Windows with an NVIDIA GPU: `torch` can use the GPU. JAX CUDA builds are Linux-only, so native Windows JAX is CPU-only. Use `torch` when that Windows GPU is needed. WSL2 JAX GPU support is experimental; stay in the environment the user is already using unless they ask to switch.
+- Linux with a supported NVIDIA driver: either library can use the GPU. Pick one and keep the computation in that library.
+
+## When using a GPU
+
+- Create arrays on the device and keep them there for the whole computation. Copying to the GPU and back around a single operation is slower than staying on the CPU.
+- Prefer `float32` unless the problem needs `float64`. It takes half the memory of numpy's default `float64`. JAX is `float32` by default; enable `float64` only when the numerics need it.
+- Size batches from the **free VRAM measured on this machine**, and leave headroom. Check peak memory as sizes grow: `torch.cuda.max_memory_allocated()`, or the JAX memory stats for the device.
+- When the GPU was selected, fail loudly if it is missing: `assert torch.cuda.is_available()`, or check that `jax.devices()` lists a GPU. Follow `no-silent-import-fallbacks`: do not quietly run on the CPU.
+- On `torch`, skip `torch.jit.script` on Python 3.14+.
+
+## Install for this machine
+
+Add packages with `uv add`. After installing a GPU build, run a one-liner that prints the device name and memory, and confirm they match the probe.
+
+**torch.** On Windows and macOS, `uv add torch` from PyPI is CPU-only. When the probe found an NVIDIA GPU, point `torch` at the PyTorch CUDA index that matches the driver, then add it:
+
+1. Read `CUDA Version` from `nvidia-smi`. That is the highest CUDA runtime this driver can run.
+2. Choose the newest PyTorch CUDA index whose version is less than or equal to that number (`cu130`, `cu128`, `cu126`, …). A driver that reports 12.8 takes `cu128`, not `cu130`.
+3. Put that index in `pyproject.toml`, then run `uv add torch`.
+
+```toml
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+```
+
+Replace `cu128` with the build chosen from the probe. Confirm the index exists if those names have changed. On Linux, PyPI `torch` is already a CUDA build; still check that the installed build sees the GPU.
+
+**jax.**
+
+- CPU, any OS: `uv add jax`
+- Linux NVIDIA, driver and GPU meet the CUDA 13 requirements in the JAX install docs: `uv add "jax[cuda13]"`
+- Linux NVIDIA, older driver or GPU: `uv add "jax[cuda12]"`
+- Native Windows: `uv add jax` (CPU). CUDA extras do not provide a Windows GPU build.
+
+Verify with `uv run python -c "import jax; print(jax.devices())"`. A GPU install must list a GPU device.
+
+## Measure
+
+Measure before and after optimizing. Warm up compiled code first: the first `numba` or `jax.jit` call includes compile time. When timing GPU `torch` code, call `torch.cuda.synchronize()` before reading the clock. When timing JAX, call `block_until_ready()` on the result.

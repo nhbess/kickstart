@@ -1,0 +1,20 @@
+---
+description: When asked to write a report, start a sketch, or fill a paper sketch
+alwaysApply: true
+---
+
+# Project sketch
+
+When asked to write a report, start a sketch, or fill a paper sketch:
+
+1. Read `.cursor/rules/sketch-style-guide/sketch-format-example.typ` for the formatting: title, subtitle, date, headings, math, figures, tables, notes, warnings, citations, and references.
+2. Read `.cursor/rules/sketch-style-guide/sketch-example.typ` for the writing style. That file is a style guide, not a layout to copy.
+3. Start from `.cursor/rules/sketch-style-guide/sketch-format.typ`.
+4. Write the project files:
+   - `paper/sketch.typ`
+   - `paper/bibliography.bib`
+   - `paper/citations.csl` (copy from `.cursor/rules/sketch-style-guide/citations.csl`)
+5. Put every source in `paper/bibliography.bib`. Cite one paper as `@key` and several as `@key1 @key2 @key3`.
+6. Label every section, subsection, equation, figure, and table. Refer to them as `@sec-name`, `@eq-name`, `@fig-name`, `@tab-name`.
+7. Use `#note[...]` for the In short block and `#warning[...]` for open work: update data, rerun a plot, or anything still to do.
+8. Compile from the repository root: `typst compile --root . paper/sketch.typ`

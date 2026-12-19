@@ -1,0 +1,87 @@
+---
+description: Show tqdm progress for any work that may take longer than about 5 seconds; no silent runs
+globs: "**/*.py"
+alwaysApply: true
+---
+
+# Show progress with tqdm
+
+Any loop or job that may take longer than about **5 seconds** must show a `tqdm` progress bar. A silent run makes it impossible to tell whether the code is slow or stuck.
+
+Judge by the realistic input size, not the toy example: a loop over 10 items is fine to leave bare, unless each item is a simulation, a file, a download, or a training epoch.
+
+Add tqdm as a normal dependency with `uv add tqdm` and import it normally (no fallback shims, see `no-silent-import-fallbacks`).
+
+## What gets a bar
+
+- **Loops** over simulation steps, parameter sweeps, seeds, files, rows, batches, epochs:
+
+  ```python
+  from tqdm import tqdm
+
+  for step in tqdm(range(steps), desc="simulate"):
+      ...
+  ```
+
+- **Generators and iterators without a length:** pass `total=` when it is known, so the bar shows a percentage and an ETA.
+
+  ```python
+  for record in tqdm(read_records(path), desc="read", total=n_records):
+      ...
+  ```
+
+- **Nested loops:** the outer bar stays, inner bars disappear when finished.
+
+  ```python
+  for seed in tqdm(seeds, desc="seeds"):
+      for step in tqdm(range(steps), desc="steps", leave=False):
+          ...
+  ```
+
+- **Training:** show the current metrics on the bar instead of printing them every step.
+
+  ```python
+  bar = tqdm(range(epochs), desc="train")
+  for epoch in bar:
+      loss = train_epoch(model, loader)
+      bar.set_postfix(loss=f"{loss:.4f}")
+  ```
+
+- **Parallel work:** use `tqdm.contrib.concurrent` instead of a bare `Pool.map`, which is silent until everything finishes.
+
+  ```python
+  from tqdm.contrib.concurrent import process_map
+
+  results = process_map(run_one, configs, max_workers=8, chunksize=1, desc="sweep")
+  ```
+
+- **pandas:** call `tqdm.pandas()` once and use `progress_apply` instead of `apply` on large frames.
+- **Downloads and large file copies:** a byte bar with `unit="B", unit_scale=True, total=size`, updated with `bar.update(len(chunk))`.
+
+## Code that cannot report per iteration
+
+A single long call (a `numba` kernel over all steps, a big GPU computation, one solver call) cannot drive a bar from inside. Split it into chunks and put the bar on the chunks:
+
+```python
+CHUNK = 1000
+for start in tqdm(range(0, steps, CHUNK), desc="simulate"):
+    state = run_steps(state, min(CHUNK, steps - start))
+```
+
+If it truly cannot be split, print what is starting and how long it took, so the run is never silent:
+
+```python
+import time
+
+print("Fitting model on 2.3M rows ...", flush=True)
+t0 = time.perf_counter()
+model.fit(X, y)
+print(f"Fitted in {time.perf_counter() - t0:.1f} s")
+```
+
+## Rules for bars
+
+- Always set `desc=` so it is clear which stage is running.
+- Inside a loop with a bar, use `tqdm.write(...)` instead of `print(...)`, so messages do not break the bar.
+- Update the bar at most a few times per second: put it on the outer loop or on chunks, not on a tight inner loop running millions of cheap iterations, where the bar itself slows the code.
+- Bars belong to scripts and `__main__` blocks. If a library function runs a long loop, give it a `show_progress: bool` parameter (no default, see `no-default-parameters`) rather than forcing a bar on every caller.

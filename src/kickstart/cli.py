@@ -15,7 +15,9 @@ RULES_DIR = Path(__file__).parent / "rules"
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 VALID_PROJECT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 GITIGNORE_ENTRIES = (
-    ".cursor/",
+    ".cursor/*",
+    "!.cursor/rules/",
+    "!.cursor/rules/**",
     ".docs/",
     ".venv/",
     ".vscode/",
@@ -155,6 +157,7 @@ def populate_project(project: Project) -> None:
     run(["git", "init"], cwd=project.directory)
     run(["uv", "sync"], cwd=project.directory)
     write_cursor_rules(project.directory)
+    write_agents_md(project.directory, ".cursor/rules")
     copy_templates(project.directory)
 
 
@@ -211,11 +214,24 @@ def write_cursor_rules(project_dir: Path) -> None:
         raise KickstartError(f"no rules found in {RULES_DIR}")
 
     rules_dir = project_dir / ".cursor" / "rules"
-    rules_dir.mkdir(parents=True, exist_ok=True)
-    for rule_file in rule_files:
-        shutil.copy2(rule_file, rules_dir / rule_file.name)
-
+    shutil.copytree(RULES_DIR, rules_dir, dirs_exist_ok=True)
     print(f"Copied {len(rule_files)} Cursor rules into {rules_dir}")
+
+
+def write_agents_md(project_dir: Path, rules_path: str) -> None:
+    agents_path = project_dir / "AGENTS.md"
+    agents_path.write_text(
+        "\n".join(
+            [
+                "# Agent instructions",
+                "",
+                f"Read every file in `{rules_path}/` and follow it.",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    print(f"Wrote {agents_path}")
 
 
 def copy_templates(project_dir: Path) -> None:
